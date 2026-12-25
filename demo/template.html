@@ -1,0 +1,138 @@
+<title>Arabic audio search</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Demo of searching inside an Arabic speech recording. Type a question, jump to the moment it is said, and read the timestamped transcript. Includes a waveform player, keyword spotting and search evaluation figures.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* layout: title, sticky waveform player, search + hits beside the transcript */
+:root{--bg:#f3f6f6;--panel:#fff;--fg:#10252a;--muted:#546a70;--line:#d5e0e1;--accent:#0b6e77;--mark:#c2410c;--soft:#e2eeef;
+--display:"Space Grotesk",system-ui,sans-serif;--body:"IBM Plex Sans Arabic",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1a1d;--panel:#132428;--fg:#e4eff0;--muted:#94abb0;--line:#264046;--accent:#4cc3cc;--mark:#ff9d66;--soft:#1b3339;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0d1a1d;--panel:#132428;--fg:#e4eff0;--muted:#94abb0;--line:#264046;--accent:#4cc3cc;--mark:#ff9d66;--soft:#1b3339;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.6 var(--body);padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:1080px;margin:0 auto;padding-block:28px 48px;display:grid;gap:22px}
+h1{font:700 clamp(26px,5vw,38px)/1.15 var(--display);margin:0 0 6px}
+h2{font:500 17px var(--display);margin:0 0 10px}
+p{margin:0;max-width:65ch}.muted{color:var(--muted);font-size:13px}
+a{color:var(--accent)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.player{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;display:flex;gap:14px;align-items:center}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#play{flex:none;width:76px;height:40px;border:0;border-radius:8px;background:var(--accent);color:var(--panel);font-weight:600}
+canvas{flex:1;min-width:0;height:56px;cursor:pointer}
+#clock{flex:none;font-variant-numeric:tabular-nums;font-size:13px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}#clock{display:none}}
+input{width:100%;font:16px var(--body);padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.chip{background:var(--soft);border:0;border-radius:99px;padding:3px 12px;font-size:13px}
+.row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:10px;width:100%;text-align:start;background:none;border:0;border-top:1px solid var(--line);padding:9px 4px}
+.row time{font-variant-numeric:tabular-nums;color:var(--accent);font-size:13px;direction:ltr}
+.row span{direction:rtl;text-align:right}
+.row.on{background:var(--soft)}
+.row small{color:var(--muted);display:block;direction:ltr;text-align:right}
+#transcript{max-height:70vh;overflow:auto;position:relative}
+.ar{direction:rtl;text-align:right;max-width:none}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{border-bottom:1px solid var(--line);padding:4px 18px 4px 0;text-align:left}
+</style>
+<main>
+<header>
+<h1>Arabic audio search</h1>
+<p>Find the moment something is said in an Arabic recording. The sample is an 8-minute horoscope broadcast, transcribed with Whisper. Ask a question, then select a result to hear it.</p>
+</header>
+<div class="panel player">
+<button id="play" type="button">Play</button>
+<canvas id="wave" aria-label="Waveform. Select to seek." role="img"></canvas>
+<span id="clock">0:00</span>
+<audio id="audio" preload="metadata" src="sample.mp3"></audio>
+</div>
+<div class="cols">
+<div style="display:grid;gap:22px;min-width:0">
+<section class="panel">
+<h2>Search the recording</h2>
+<input id="q" dir="rtl" placeholder="اكتب سؤالك هنا" aria-label="Search in Arabic">
+<div class="chips" id="examples" dir="rtl"></div>
+<div id="hits" aria-live="polite"></div>
+</section>
+<section class="panel">
+<h2>Keywords spotted</h2>
+<div class="chips" id="keywords" dir="rtl"></div>
+<h2>Extractive summary</h2>
+<p class="ar" id="summary"></p>
+</section>
+</div>
+<section class="panel">
+<h2>Transcript</h2>
+<div id="transcript"></div>
+</section>
+</div>
+<section class="panel">
+<h2>How well search does</h2>
+<div style="overflow-x:auto"><table id="bench"></table></div>
+<p class="muted" id="benchnote"></p>
+</section>
+<p class="muted">Pipeline: faster-whisper for speech to text, TF-IDF over character n-grams for this page's search, with optional sentence-embedding and FAISS search in the Python app. <a href="https://github.com/rashagamel/arabic-audio-search">Source code</a>. Built by Rasha Gamel.</p>
+</main>
+<script>
+const D = __DATA__;
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fmt = s => Math.floor(s/60) + ':' + String(Math.floor(s%60)).padStart(2,'0');
+
+// Same scoring as src/search/semantic_search.py (lexical mode)
+const norm = t => t.replace(/[\u0610-\u061a\u064b-\u065f\u0670\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ة/g,'ه').replace(/[ىئ]/g,'ي').replace(/ؤ/g,'و')
+  .replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^\p{L}\p{N}]+/gu,' ').trim().toLowerCase();
+const STOP = new Set(D.stopwords);
+function grams(text){ const c = new Map(); for (const w of text.split(' ').filter(Boolean)) { const p = ' '+w+' ';
+  for (let n=2;n<=4;n++){ for (let i=0;i+n<=p.length;i++){ const g=p.slice(i,i+n); c.set(g,(c.get(g)||0)+1); } if (p.length<=n) break; } } return c; }
+const docs = D.chunks.map(c => grams(norm(c.text)));
+const df = new Map(); docs.forEach(d => d.forEach((_,g) => df.set(g,(df.get(g)||0)+1)));
+function vector(counts){ const v = new Map(); let n=0; counts.forEach((tf,g) => { if (!df.has(g)) return;
+  const w = (1+Math.log(tf)) * (Math.log((1+docs.length)/(1+df.get(g)))+1); v.set(g,w); n+=w*w; });
+  n = Math.sqrt(n)||1; v.forEach((w,g)=>v.set(g,w/n)); return v; }
+const vecs = docs.map(vector);
+function search(query, k=4){ const words = norm(query).split(' ').filter(Boolean); if (!words.length) return [];
+  const kept = words.filter(w=>!STOP.has(w)); const qv = vector(grams((kept.length?kept:words).join(' ')));
+  return vecs.map((v,i)=>{ let s=0; qv.forEach((w,g)=>s+=w*(v.get(g)||0)); return {i,score:s}; })
+    .filter(h=>h.score>=D.minScore).sort((a,b)=>b.score-a.score||a.i-b.i).slice(0,k); }
+if (typeof module !== 'undefined') module.exports = search;
+else start();
+
+function start(){
+  const audio = $('audio'), canvas = $('wave'); let marks = [];
+  const seek = t => { audio.currentTime = t; audio.play().catch(()=>{}); };
+  function row(time, text, extra){ const b = el('button','row'); b.type='button'; const t = el('time',null,fmt(time)), s = el('span',null,text);
+    if (extra) s.append(el('small',null,extra)); b.append(t,s); b.onclick = () => seek(time); return b; }
+  const lines = D.segments.map(s => row(s.start, s.text)); $('transcript').append(...lines);
+  function draw(){ const r = window.devicePixelRatio||1, w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width=w*r; canvas.height=h*r; const x = canvas.getContext('2d'); x.scale(r,r);
+    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n); const done = audio.currentTime/D.duration;
+    x.fillStyle = css('--mark'); x.globalAlpha=.3; marks.forEach(m => x.fillRect(m.start/D.duration*w,0,Math.max(3,(m.end-m.start)/D.duration*w),h)); x.globalAlpha=1;
+    const n = Math.floor(w/3); for (let i=0;i<n;i++){ const p = D.peaks[Math.floor(i/n*D.peaks.length)], bh = Math.max(2,p*h);
+      x.fillStyle = i/n < done ? css('--accent') : css('--muted'); x.fillRect(i*3,(h-bh)/2,2,bh); } }
+  let current = -1;
+  audio.ontimeupdate = () => { $('clock').textContent = fmt(audio.currentTime)+' / '+fmt(D.duration); draw();
+    const i = D.segments.findLastIndex(s => s.start <= audio.currentTime + .05); if (i===current) return;
+    lines[current]?.classList.remove('on'); current=i; const l = lines[i]; if (!l) return; l.classList.add('on');
+    $('transcript').scrollTo({top: l.offsetTop - 80}); };
+  audio.onplay = () => $('play').textContent='Pause'; audio.onpause = () => $('play').textContent='Play';
+  $('play').onclick = () => audio.paused ? audio.play().catch(()=>{}) : audio.pause();
+  canvas.onclick = e => { const b = canvas.getBoundingClientRect(); seek((e.clientX-b.left)/b.width*D.duration); };
+  function run(){ const q = $('q').value, found = search(q); marks = found.map(h=>D.chunks[h.i]); $('hits').replaceChildren(
+    ...found.map(h => row(D.chunks[h.i].start_time ?? D.chunks[h.i].start, D.chunks[h.i].text, 'match score '+h.score.toFixed(2))));
+    if (!found.length && q.trim()) $('hits').append(el('p','muted','No passage matches. Try other words from the recording.')); draw(); }
+  $('q').oninput = run;
+  D.examples.forEach(q => { const b = el('button','chip',q); b.type='button'; b.onclick=()=>{ $('q').value=q; run(); }; $('examples').append(b); });
+  D.keywords.forEach(k => { const b = el('button','chip',k.keyword+' · '+fmt(k.start_time)); b.type='button'; b.onclick=()=>seek(k.start_time); $('keywords').append(b); });
+  $('summary').textContent = D.summary;
+  const B = D.bench, tr = c => { const r = el('tr'); c.forEach(v=>r.append(el('td',null,v))); return r; };
+  $('bench').append(tr(['Correct passage ranked first', Math.round(B['P@1']*100)+'%']), tr(['Correct passage in top 3', Math.round(B['Hit@3']*100)+'%']),
+    tr(['Mean reciprocal rank', B.MRR.toFixed(2)]), tr(['Test questions', String(B.Queries)]));
+  $('benchnote').textContent = 'Measured on this one recording with hand-written questions that often reuse its wording. Expect lower scores on new recordings or rephrased questions.';
+  new ResizeObserver(draw).observe(canvas); matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw);
+  new MutationObserver(draw).observe(document.documentElement,{attributes:true});
+  $('q').value = D.examples[0]; run();
+}
+</script>

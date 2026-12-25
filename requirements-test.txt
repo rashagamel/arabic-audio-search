@@ -1,0 +1,6 @@
+numpy>=1.26
+scikit-learn>=1.4
+soundfile>=0.12
+librosa>=0.10
+pytest>=8
+faiss-cpu>=1.8

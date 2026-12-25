@@ -1,0 +1,8 @@
+# Optional: --neural-search and --abstractive
+-r requirements.txt
+torch>=2.1
+transformers>=4.40,<5
+sentence-transformers>=2.6
+sentencepiece>=0.2
+protobuf>=4.25
+faiss-cpu>=1.8
